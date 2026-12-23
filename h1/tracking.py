@@ -2,7 +2,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from lsr import lsr_correction as lcor
-from gauss import func, fit_gauss
+from gauss import func, auto_fit
 
 # load csvs
 d_gnd = pd.read_csv("CALGND.csv", header=None)
@@ -27,7 +27,7 @@ fo = 1420.406
 c = 3e8
 vel_kmps = c * (1 - f / fo) / 1e3
 flat = (f < 1420.1) | (f > 1420.9)
-vo = 230 #kmps
+vo = 220 #kmps
 #print(r)
 #print(vrot)
 
@@ -72,13 +72,13 @@ plt.clf()
 
 # velocities and gaussian fits
 guesses = [
-    [-45, 8, 45, 85],
-    [-40, 8, 35, 65],
-    [-45, 5, 45],
-    [-50, 0, 30],
-    [-50, 0, 15],
-    [-70, -35, 0],
-    [-75, -40, 0],
+    [-45, -5, 10, 45, 85],     # 30
+    [-40, 8, 35, 65],          # 40
+    [-68, -20, 0, 45],         # 50
+    [-50, -5, 15, 35],         # 60
+    [-50, 0, 15],              # 70
+    [-70, -35, 0],             # 80
+    [-75, -40, 0],             # 85
 ]
 
 vs = []
@@ -88,7 +88,7 @@ fits = []
 
 for i in range(len(lons)):
     v = vel_kmps - lcor(lons[i], dts[i])
-    p, cov = fit_gauss(v, Ts_list[i], lons[i], guesses[i])
+    p, cov = auto_fit(v, Ts_list[i], lons[i])
     fit = func(v, *p)
     vs.append(v)
     ps.append(p)
@@ -112,10 +112,11 @@ def findvmax(vR, TR, k=3):
 vmax = []
 Tmax = []
 for i in range(len(lons)):
-    vm, tm = findvmax(vs[i], Ts_list[i], 3)
+    vm, tm = findvmax(vs[i], Ts_list[i], 0.2)
     vmax.append(vm)
     Tmax.append(tm)
 vR=[]
+print(vmax)
 for i in range(len(lons)):
     v_r = vmax[i] + vo * np.sin(np.radians(lons[i]))
     vR.append(v_r)
@@ -127,11 +128,11 @@ for i in range(len(lons)):
 plt.title("data and fits")
 plt.legend([3, "3fit", "3max", 4, "4fit", "4max", 5, "5fit", "5max", 6, "6fit", "6max", 7, "7fit", "7max", 8, "8fit", "8max", 8.5, "8.5fit", "8.5max"])
 plt.savefig("data_and_fits.png")
-plt.show()
 plt.clf()
 
 for i in range(len(lons)):
     plt.plot(vs[i], Ts_list[i] - fits[i])
 plt.title("residuals")
+plt.legend([3, 4, 5, 6, 7, 8, 8.5])
 plt.savefig("residuals.png")
 plt.clf()

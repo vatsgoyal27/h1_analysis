@@ -15,9 +15,14 @@ for i, l in enumerate(tr.lons):
     p = tr.ps[i].reshape(-1, 3)
     err = np.sqrt(np.diag(tr.covs[i])).reshape(-1, 3)
 
-    idx = np.argmax(p[:, 0])
-    vg = p[idx, 0]
-    vg_err = err[idx, 0]
+    vfine = np.linspace(0, 200, 2001)                    # 0.1 km/s steps
+    model = tr.func(vfine, *tr.ps[i])                    # sum of all components
+    edges = []
+    for k in (2, 3, 4):
+        below = np.flatnonzero(model < k * np.std(T[tr.flat]))
+        edges.append(vfine[below[0]] if below.size else np.nan)
+    vg = edges[1] - 10                        # 3 sigma edge, corrected
+    vg_err = (edges[0] - edges[2]) / 2        # sensitivity to threshold                                          # assumed, km/s
 
     sinl = np.sin(np.radians(l))
     R = R0 * sinl
