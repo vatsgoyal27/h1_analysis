@@ -2,141 +2,136 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from lsr import lsr_correction as lcor
-from gauss import *
+from gauss import func, fit_gauss
 
-def load(name):
-    return pd.read_csv(name, header=None).iloc[0, 6:].to_numpy(dtype=float)
+# load csvs
+d_gnd = pd.read_csv("CALGND.csv", header=None)
+d_sky = pd.read_csv("CALSKY.csv", header=None)
+calgnd = d_gnd.iloc[0, 6:].to_numpy(dtype=float)
+calsky = d_sky.iloc[0, 6:].to_numpy(dtype=float)
 
-def linear(db):
-    return 10 ** (db[:512] / 10)
+lons = [30, 40, 50, 60, 70, 80, 85]
+raw_db = []
+dts = []
 
-def metadata(name):
-    row = pd.read_csv(name, header=None).iloc[0]
-    utc = pd.to_datetime(f"{row[0]} {row[1]}") - pd.Timedelta("5h30min")
-    db = row.iloc[6:].to_numpy(dtype=float)
-    return utc.to_pydatetime(), db
+for l in lons:
+    df = pd.read_csv("LON" + str(l) + ".csv", header=None)
+    row = df.iloc[0]
+    raw_db.append(row.iloc[6:].to_numpy(dtype=float))
+    t = pd.to_datetime(str(row[0]) + " " + str(row[1])) - pd.Timedelta("5h30min")
+    dts.append(t.to_pydatetime())
 
+# freq and velocity
 f = 1419.5 + 0.00390625 * np.arange(512)
 fo = 1420.406
-c = 3 * pow(10, 8)
-vel_kmps = c*(1-(f/fo))/pow(10,3)
+c = 3e8
+vel_kmps = c * (1 - f / fo) / 1e3
 flat = (f < 1420.1) | (f > 1420.9)
+vo = 230 #kmps
+#print(r)
+#print(vrot)
+
 Ts = 5
 Tg = 300
 
-calgnd = load("CALGND.csv")
-calsky = load("CALSKY.csv")
-l30 = load("LON30.csv")
-l40 = load("LON40.csv")
-l50 = load("LON50.csv")
-l60 = load("LON60.csv")
-l70 = load("LON70.csv")
-l80 = load("LON80.csv")
-l85 = load("LON85.csv")
+Pg = 10 ** (calgnd[:512] / 10)
+Ps = 10 ** (calsky[:512] / 10)
+Tr = (Ps * Tg - Ts * Pg) / (Pg - Ps)
 
-Pg = linear(calgnd)
-Ps = linear(calsky)
-
-Tr = (Ps*Tg - Ts*Pg)/(Pg - Ps)
-
+# fit line across HI region
 hi = (f > 1420.2) & (f < 1420.7)
-m, c = np.polyfit(f[~hi], Tr[~hi], 1)
+poly = np.polyfit(f[~hi], Tr[~hi], 1)
 Tfit = Tr.copy()
-Tfit[hi] = m*f[hi] + c
+Tfit[hi] = poly[0] * f[hi] + poly[1]
 
-def Tsource(Psourcedb):
-    return ((Tg + Tfit) * (linear(Psourcedb))/(Pg)) - Tfit
+# calibrate each scan
+Ts_list = []
+for i in range(len(lons)):
+    Psrc = 10 ** (raw_db[i][:512] / 10)
+    t_src = (Tg + Tfit) * Psrc / Pg - Tfit
+    t_sub = t_src - np.median(t_src[flat])
+    Ts_list.append(t_sub)
 
-t30 = Tsource(l30)
-T30 = t30 - np.median(t30[flat])
-t40 = Tsource(l40)
-T40 = t40 - np.median(t40[flat])
-t50 = Tsource(l50)
-T50 = t50 - np.median(t50[flat])
-t60 = Tsource(l60)
-T60 = t60 - np.median(t60[flat])
-t70 = Tsource(l70)
-T70 = t70 - np.median(t70[flat])
-t80 = Tsource(l80)
-T80 = t80 - np.median(t80[flat])
-t85 = Tsource(l85)
-T85 = t85 - np.median(t85[flat])
+# unpack so other scripts can do tr.T30, tr.v30, etc.
+t30, T30 = None, Ts_list[0]
+t40, T40 = None, Ts_list[1]
+t50, T50 = None, Ts_list[2]
+t60, T60 = None, Ts_list[3]
+t70, T70 = None, Ts_list[4]
+t80, T80 = None, Ts_list[5]
+t85, T85 = None, Ts_list[6]
+dt30, dt40, dt50, dt60, dt70, dt80, dt85 = dts
 
 plt.plot(f, Tr)
 plt.plot(f, Tfit)
-#plt.plot(f, t30)
-plt.plot(f, T30)
-#plt.plot(f, t40)
-plt.plot(f, T40)
-#plt.plot(f, t50)
-plt.plot(f, T50)
-#plt.plot(f, t60)
-plt.plot(f, T60)
-#plt.plot(f, t70)
-plt.plot(f, T70)
-#plt.plot(f, t80)
-plt.plot(f, T80)
-#plt.plot(f, t85)
-plt.plot(f, T85)
-plt.legend(["Tr", "Tfit", 3, 4, 5, 6, 7, 8, 8.5])
+for T in Ts_list:
+    plt.plot(f, T)
 plt.title("Temperatures")
-plt.show()
+plt.savefig("temperatures.png")
+plt.clf()
 
-dt30, l30 = metadata("LON30.csv")
-dt40, l40 = metadata("LON40.csv")
-dt50, l50 = metadata("LON50.csv")
-dt60, l60 = metadata("LON60.csv")
-dt70, l70 = metadata("LON70.csv")
-dt80, l80 = metadata("LON80.csv")
-dt85, l85 = metadata("LON85.csv")
+# velocities and gaussian fits
+guesses = [
+    [-45, 8, 45, 85],
+    [-40, 8, 35, 65],
+    [-45, 5, 45],
+    [-50, 0, 30],
+    [-50, 0, 15],
+    [-70, -35, 0],
+    [-75, -40, 0],
+]
 
-v30 = vel_kmps - lcor(30, dt30)
-v40 = vel_kmps - lcor(40, dt40)
-v50 = vel_kmps - lcor(50, dt50)
-v60 = vel_kmps - lcor(60, dt60)
-v70 = vel_kmps - lcor(70, dt70)
-v80 = vel_kmps - lcor(80, dt80)
-v85 = vel_kmps - lcor(85, dt85)
+vs = []
+ps = []
+covs = []
+fits = []
 
-p30 = fit_gauss(v30, T30, 30, [-45, 8, 45, 85])
-p40 = fit_gauss(v40, T40, 40, [-40, 8, 35, 65])
-p50 = fit_gauss(v50, T50, 50, [-45, 5, 45])
-p60 = fit_gauss(v60, T60, 60, [-50, 0, 30])
-p70 = fit_gauss(v70, T70, 70, [-60, 0, 15])
-p80 = fit_gauss(v80, T80, 80, [-70, -35, 0])
-p85 = fit_gauss(v85, T85, 85, [-75, -40, 0])
+for i in range(len(lons)):
+    v = vel_kmps - lcor(lons[i], dts[i])
+    p, cov = fit_gauss(v, Ts_list[i], lons[i], guesses[i])
+    fit = func(v, *p)
+    vs.append(v)
+    ps.append(p)
+    covs.append(cov)
+    fits.append(fit)
 
-fit30 = func(v30, *p30)
-fit40 = func(v40, *p40)
-fit50 = func(v50, *p50)
-fit60 = func(v60, *p60)
-fit70 = func(v70, *p70)
-fit80 = func(v80, *p80)
-fit85 = func(v85, *p85)
+v30, v40, v50, v60, v70, v80, v85 = vs
+p30, p40, p50, p60, p70, p80, p85 = ps
+cov30, cov40, cov50, cov60, cov70, cov80, cov85 = covs
+fit30, fit40, fit50, fit60, fit70, fit80, fit85 = fits
 
-plt.plot(v30, T30)
-plt.plot(v30, fit30)
-plt.plot(v40, T40)
-plt.plot(v40, fit40)
-plt.plot(v50, T50)
-plt.plot(v50, fit50)
-plt.plot(v60, T60)
-plt.plot(v60, fit60)
-plt.plot(v70, T70)
-plt.plot(v70, fit70)
-plt.plot(v80, T80)
-plt.plot(v80, fit80)
-plt.plot(v85, T85)
-plt.plot(v85, fit85)
+# v(R) = Vmax + Vo sind(lon)
+
+def findvmax(vR, TR, k=3):
+    thresh = k * np.std(TR[flat])
+    order = np.argsort(vR) # v is descending, so sort ascending
+    vR= vR[order]
+    TR = TR[order]
+    drop = np.flatnonzero((vR > 0) & (TR < thresh))
+    return [vR[drop[0]], TR[drop[0]]] if drop.size else [np.nan, np.nan]
+vmax = []
+Tmax = []
+for i in range(len(lons)):
+    vm, tm = findvmax(vs[i], Ts_list[i], 3)
+    vmax.append(vm)
+    Tmax.append(tm)
+vR=[]
+for i in range(len(lons)):
+    v_r = vmax[i] + vo * np.sin(np.radians(lons[i]))
+    vR.append(v_r)
+
+for i in range(len(lons)):
+    plt.plot(vs[i], Ts_list[i])
+    plt.plot(vs[i], fits[i])
+    plt.plot(vmax[i], Tmax[i], "kx")
 plt.title("data and fits")
+plt.legend([3, "3fit", "3max", 4, "4fit", "4max", 5, "5fit", "5max", 6, "6fit", "6max", 7, "7fit", "7max", 8, "8fit", "8max", 8.5, "8.5fit", "8.5max"])
+plt.savefig("data_and_fits.png")
 plt.show()
+plt.clf()
 
-plt.plot(v30, T30 - fit30)
-plt.plot(v40, T40 - fit40)
-plt.plot(v50, T50 - fit50)
-plt.plot(v60, T60 - fit60)
-plt.plot(v70, T70 - fit70)
-plt.plot(v80, T80 - fit80)
-plt.plot(v85, T85 - fit85)
+for i in range(len(lons)):
+    plt.plot(vs[i], Ts_list[i] - fits[i])
 plt.title("residuals")
-plt.show()
+plt.savefig("residuals.png")
+plt.clf()
